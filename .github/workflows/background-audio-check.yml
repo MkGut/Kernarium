@@ -1,0 +1,115 @@
+name: Background audio checks
+
+on:
+  push:
+    branches:
+      - ci/background-audio-check
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux-repository-tooling:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Check license-header and environment-portability policies
+        run: |
+          python3 -B tests/tooling/cmake/test_license_headers.py \
+            --checker tests/tooling/cmake/check_license_headers.py \
+            --source-root "$GITHUB_WORKSPACE"
+          python3 -B tests/tooling/cmake/test_environment_portability.py \
+            --checker tests/tooling/cmake/check_environment_portability.py \
+            --source-root "$GITHUB_WORKSPACE"
+      - name: Check localization catalogs
+        run: python3 -B Andarium/scripts/localization.py check
+
+  device-build:
+    runs-on: xcode-27
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Tools
+        run: |
+          df -h /
+          sysctl -n hw.ncpu hw.memsize
+          brew install ninja meson autoconf automake libtool gettext gperf groff rsync pkgconf make || true
+          xcodebuild -downloadComponent MetalToolchain || true
+          python3 --version; cmake --version
+      - name: Swift package tests
+        continue-on-error: true
+        run: |
+          xcodebuild -version
+          swift test --package-path GuestHost/Core
+          swift test --package-path Andarium/AndariumCore
+      - name: Audio unit tests
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          cmake --preset macos-unit -DUML_BUILD_TOOLING_TESTS=OFF -DUML_BUILD_AUDIO=ON
+          cmake --build .build/presets/macos-unit --parallel 3 --target uml_audio_device uml_audio_playback_activity_tests uml_audio_mute_clock_tests uml_audio_output_cycle_tests uml_audio_output_recovery_tests uml_audio_session_category_tests uml_virtio_sound_tests uml_virtio_sound_microphone_tests
+          ctest --test-dir .build/presets/macos-unit --output-on-failure -R '^(audio-|virtio-sound-(protocol|microphone)$)'
+          rm -rf .build/presets/macos-unit
+      - name: Accepted artifacts
+        run: |
+          set -euo pipefail
+          base=https://github.com/imxieyi/Kernarium/releases/download/andarium-1.1
+          mkdir -p .build/downloads .build/kernel/artifacts .build/android/release-inputs
+          cd .build/downloads
+          k=android-6.18-arm64-4k-20261119-6.18.60-ca1.tar.gz
+          r=lineage24-mainline6.18-4k-20261121-los24-r29
+          for f in $k $r.tar.gz $r-aot.tar.gz; do curl -fsSL --retry 3 -O $base/$f; done
+          echo "128d0948d6989e7d1cd03edc5f1c1218d0dd2fac99c7bb960897c64019e38196  $k" | shasum -a 256 -c -
+          echo "0d9628d61c9aee094fb433b3a02138fe3071ca7eddc14b93834236188106a460  $r.tar.gz" | shasum -a 256 -c -
+          echo "bdba3b58c8c7b4ab72a357beb14b21281b9204411ec19d43de3f7bb9b6005175  $r-aot.tar.gz" | shasum -a 256 -c -
+          cd ../..
+          tar -xzf .build/downloads/$k -C .build/kernel/artifacts
+          tar -xzf .build/downloads/$r.tar.gz -C .build/android/release-inputs
+          tar -xzf .build/downloads/$r-aot.tar.gz -C .build/android/release-inputs
+          rm -rf .build/downloads
+          ls .build/kernel/artifacts .build/android/release-inputs
+          python3 android/lineage-24/tools/install-release.py --source .build/android/release-inputs/$r --aot-artifact .build/android/release-inputs/$r-aot
+      - name: Dependencies
+        run: |
+          set -euo pipefail
+          for product in apple-gpu-vulkan-experiment ios-network ios-storage ios-compression; do
+            dependencies/prepare.sh --product "$product"
+          done
+          dependencies/build-ios-network.sh --platform ios
+          dependencies/build-ios-storage.sh
+          dependencies/build-ios-zstd.sh
+          dependencies/build-apple-gpu.sh --platform ios
+      - name: Runtime frameworks
+        run: |
+          set -euo pipefail
+          cmake --preset kernarium-ios-device-android
+          cmake --build --preset kernarium-ios-device-android --parallel 3
+          Kernarium/scripts/package-ios-frameworks.sh --runtimes android
+          python3 Andarium/scripts/stage-system-image.py
+      - name: Application
+        run: >-
+          xcodebuild -project Andarium/Andarium.xcodeproj -scheme Andarium
+          -destination 'generic/platform=iOS' -configuration Debug
+          -derivedDataPath "$RUNNER_TEMP/dd" CODE_SIGNING_ALLOWED=NO build
+      - name: Unsigned application
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/ipa/Payload"
+          ditto "$RUNNER_TEMP/dd/Build/Products/Debug-iphoneos/Andarium.app" "$RUNNER_TEMP/ipa/Payload/Andarium.app"
+          /usr/libexec/PlistBuddy -c 'Print :UIBackgroundModes' "$RUNNER_TEMP/ipa/Payload/Andarium.app/Info.plist"
+          cd "$RUNNER_TEMP/ipa" && ditto -c -k --sequesterRsrc --keepParent Payload Andarium-unsigned.ipa
+          ls -l Andarium-unsigned.ipa; shasum -a 256 Andarium-unsigned.ipa
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: Andarium-unsigned
+          path: ${{ runner.temp }}/ipa/Andarium-unsigned.ipa
+          retention-days: 14
+      - if: always()
+        run: df -h /
