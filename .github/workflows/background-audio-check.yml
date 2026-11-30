@@ -82,7 +82,8 @@ jobs:
           Kernarium/scripts/package-ios-frameworks.sh --runtimes android
           python3 Andarium/scripts/stage-system-image.py
       - name: The iOS 27.2 call this Xcode does not have
-        run: sed -i '' 's/if #available(iOS 27.2, \*) { return CMMotionManager.authorizationStatus }//' Andarium/Andarium/Live/MotionSensors.swift && git diff --stat
+        run: |
+          sed -i '' 's/if #available(iOS 27.2, \*) { return CMMotionManager.authorizationStatus }//' Andarium/Andarium/Live/MotionSensors.swift && git diff --stat
       - name: Application
         run: >-
           set -o pipefail; xcodebuild -project Andarium/Andarium.xcodeproj -scheme Andarium
