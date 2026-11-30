@@ -44,6 +44,10 @@ jobs:
           xcodebuild -downloadComponent MetalToolchain || true
           python3 -m pip install --break-system-packages mako packaging pyyaml
           python3 --version; cmake --version
+      - name: System import tests
+        run: |
+          set -o pipefail
+          swift test --package-path Andarium/AndariumCore --filter "SystemImport|ZipArchive|BackgroundAudio|PauseController" 2>&1 | tail -40
       - name: Accepted artifacts
         run: |
           set -euo pipefail
@@ -92,22 +96,40 @@ jobs:
       - name: Unsigned application
         run: |
           set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/ipa/Payload"
-          ditto "$RUNNER_TEMP/dd/Build/Products/Release-iphoneos/Andarium.app" "$RUNNER_TEMP/ipa/Payload/Andarium.app"
-          /usr/libexec/PlistBuddy -c 'Print :UIBackgroundModes' "$RUNNER_TEMP/ipa/Payload/Andarium.app/Info.plist"
-          app="$RUNNER_TEMP/ipa/Payload/Andarium.app"
+          full="$RUNNER_TEMP/full"; slim="$RUNNER_TEMP/slim"
+          mkdir -p "$full/Payload" "$slim/Payload"
+          built="$RUNNER_TEMP/dd/Build/Products/Release-iphoneos/Andarium.app"
+          ditto "$built" "$full/Payload/Andarium.app"
+          ditto "$built" "$slim/Payload/Andarium.app"
+          rm "$slim/Payload/Andarium.app/andarium-system/guest/system.img"
+          app="$slim/Payload/Andarium.app"
+          /usr/libexec/PlistBuddy -c 'Print :UIBackgroundModes' "$app/Info.plist"
           find "$app" -type d -name '*.framework' -prune -exec codesign --force --sign - {} +
           find "$app" -type d -name '*.appex' -prune -exec codesign --force --sign - {} +
           codesign --force --sign - --entitlements Andarium/Config/Andarium.entitlements "$app"
           codesign -d --entitlements - "$app"
           codesign --verify --deep --strict "$app" && echo signature verifies
-          cd "$RUNNER_TEMP/ipa" && ditto -c -k --sequesterRsrc --keepParent Payload Andarium-unsigned.ipa
-          ls -l Andarium-unsigned.ipa; shasum -a 256 Andarium-unsigned.ipa
+          (cd "$slim" && zip -qr9 Andarium-slim.ipa Payload)
+          (cd "$full" && zip -qr1 full.ipa Payload)
+          ls -l "$slim/Andarium-slim.ipa"; shasum -a 256 "$slim/Andarium-slim.ipa"
+          df -h /
+      - name: Import from real archives
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/upstream.ipa" https://github.com/imxieyi/Kernarium/releases/download/andarium-1.1/Andarium-1.1-16.ipa
+          echo "da277dced66f2208299232172168f71add6de4252a2cbb3f63d450626bf20ac7  $RUNNER_TEMP/upstream.ipa" | shasum -a 256 -c -
+          export CARRIED="$RUNNER_TEMP/slim/Payload/Andarium.app/andarium-system"
+          export REFERENCE="$RUNNER_TEMP/full/Payload/Andarium.app/andarium-system"
+          export SLIM="$RUNNER_TEMP/slim/Andarium-slim.ipa"
+          for a in "$RUNNER_TEMP/upstream.ipa" "$RUNNER_TEMP/full/full.ipa"; do
+            FULL="$a" /usr/bin/time -l swift test --package-path Andarium/AndariumCore --filter RealSystemImport 2>&1 | grep -E "Real|MARK|✔|✘|passed|failed|maximum resident|real" | tail -12
+          done
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: Andarium-unsigned
-          path: ${{ runner.temp }}/ipa/Andarium-unsigned.ipa
-          retention-days: 14
+          name: Andarium-slim
+          path: ${{ runner.temp }}/slim/Andarium-slim.ipa
+          retention-days: 90
+          compression-level: 0
       - if: always()
         run: df -h /
 
