@@ -1192,6 +1192,7 @@ final class LiveRuntime: RuntimeDriver {
         view = nil
         geometry = nil
         launching = false
+        model?.runsUnseen = false
         backgroundAudio.stop()
         UIApplication.shared.isIdleTimerDisabled = false
         print(ConsoleReport.runtimeReturned(result))
@@ -1838,6 +1839,7 @@ final class LiveRuntime: RuntimeDriver {
         }
         guard let model else { return }
         model.applicationActive = true
+        model.runsUnseen = false
         backgroundAudio.stop()
         let free = freeSpace()
         model.host.freeStorageBytes = free
@@ -1850,7 +1852,8 @@ final class LiveRuntime: RuntimeDriver {
     }
 
     private func backgroundAudioChanged(_ monitor: BackgroundAudioMonitor?) {
-        model?.runsUnseen = monitor != nil
+        // Until the application is active: a watch would wake the guest it paused.
+        if monitor != nil { model?.runsUnseen = true }
         backgroundAudio.monitorChanged(monitor)
     }
 

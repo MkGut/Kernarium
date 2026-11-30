@@ -1325,6 +1325,7 @@ private:
         }
         if (routeDisconnectBlocked_) {
             if (session::kept()) {
+                nextHintPoll_ = now + hintPollInterval;
                 armMute();
                 return;
             }
@@ -1441,11 +1442,6 @@ private:
     void armMute()
     {
         if (!muted_ || !running_) {
-            cancelMuteTimer();
-            return;
-        }
-        if (routeDisconnectBlocked_ &&
-            state_->pending.load(std::memory_order_acquire) == 0) {
             cancelMuteTimer();
             return;
         }
