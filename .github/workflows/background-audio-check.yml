@@ -95,6 +95,12 @@ jobs:
           mkdir -p "$RUNNER_TEMP/ipa/Payload"
           ditto "$RUNNER_TEMP/dd/Build/Products/Release-iphoneos/Andarium.app" "$RUNNER_TEMP/ipa/Payload/Andarium.app"
           /usr/libexec/PlistBuddy -c 'Print :UIBackgroundModes' "$RUNNER_TEMP/ipa/Payload/Andarium.app/Info.plist"
+          app="$RUNNER_TEMP/ipa/Payload/Andarium.app"
+          find "$app" -type d -name '*.framework' -prune -exec codesign --force --sign - {} +
+          find "$app" -type d -name '*.appex' -prune -exec codesign --force --sign - {} +
+          codesign --force --sign - --entitlements Andarium/Config/Andarium.entitlements "$app"
+          codesign -d --entitlements - "$app"
+          codesign --verify --deep --strict "$app" && echo signature verifies
           cd "$RUNNER_TEMP/ipa" && ditto -c -k --sequesterRsrc --keepParent Payload Andarium-unsigned.ipa
           ls -l Andarium-unsigned.ipa; shasum -a 256 Andarium-unsigned.ipa
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
