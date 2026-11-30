@@ -14718,6 +14718,55 @@
         "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "锁定屏幕或切换App时，正在播放的音乐会继续播放。这会增加耗电。" } },
         "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "鎖定螢幕或切換App時，正在播放的音樂會繼續播放。這會增加耗電。" } }
       }
+    },
+    "Add the Android system" : {
+      "localizations" : {
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "Androidシステムを追加" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "添加Android系统" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "加入Android系統" } }
+      }
+    },
+    "Choose the full Andarium IPA (about 1.25 GB) in Files. Andarium copies the Android system from it and checks it. This happens once, and you can delete the IPA afterwards." : {
+      "localizations" : {
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "「ファイル」で完全版のAndarium IPA（約1.25 GB）を選択してください。AndariumはそこからAndroidシステムをコピーして確認します。この操作は一度だけで、その後IPAは削除できます。" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "在“文件”中选择完整的Andarium IPA（约1.25 GB）。Andarium会从中拷贝Android系统并进行校验。此操作只需一次，之后可以删除该IPA。" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "在「檔案」中選擇完整的Andarium IPA（約1.25 GB）。Andarium會從中拷貝Android系統並進行檢查。此操作只需一次，之後可以刪除該IPA。" } }
+      }
+    },
+    "Choose IPA" : {
+      "localizations" : {
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "IPAを選択" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "选择IPA" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "選擇IPA" } }
+      }
+    },
+    "Download the full IPA" : {
+      "localizations" : {
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "完全版のIPAをダウンロード" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "下载完整的IPA" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "下載完整的IPA" } }
+      }
+    },
+    "This isn’t a full Andarium IPA. If it’s a ZIP file, tap it in Files first and choose the IPA inside." : {
+      "localizations" : {
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "これは完全版のAndarium IPAではありません。ZIPファイルの場合は、先に「ファイル」でタップして、中のIPAを選択してください。" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "这不是完整的Andarium IPA。如果是ZIP文件，请先在“文件”中轻点它，然后选择其中的IPA。" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "這不是完整的Andarium IPA。如果是ZIP檔案，請先在「檔案」中點一下它，然後選擇其中的IPA。" } }
+      }
+    },
+    "This IPA has a different Android system, or is damaged. Download the full IPA and choose it." : {
+      "localizations" : {
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "このIPAには別のAndroidシステムが入っているか、破損しています。完全版のIPAをダウンロードして選択してください。" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "此IPA包含不同的Android系统，或者已损坏。请下载完整的IPA并选择它。" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "此IPA包含不同的Android系統，或者已損毀。請下載完整的IPA並選擇它。" } }
+      }
+    },
+    "There isn’t enough storage. Free up %@." : {
+      "localizations" : {
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "ストレージが不足しています。%@を空けてください。" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "储存空间不足。请腾出%@。" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "儲存空間不足。請騰出%@。" } }
+      }
     }
   },
   "version" : "1.0"
