@@ -95,8 +95,7 @@ jobs:
       - name: Objective-C++ against the iOS 27 SDK
         continue-on-error: true
         run: |
-          inc=$(find darwin -name '*.hpp' -exec dirname {} \; | sort -u | sed 's/^/-I/' | tr '
-' ' ')
+          inc=$(find darwin -name '*.hpp' -exec dirname {} \; | sort -u | sed 's/^/-I/' | tr '\n' ' ')
           for f in darwin/device/audio/*.mm darwin/device/audio/*.cpp GuestHost/Sources/KernariumRuntimeLoader.mm; do
             echo "objc++ $f"
             xcrun --sdk iphoneos clang++ -fsyntax-only -target arm64-apple-ios26.0 -std=c++20 -fobjc-arc -fmodules -Wall -Wextra -Werror -Idarwin -Idarwin/device -Idarwin/api/include -IKernarium/Runtime -IGuestHost/Sources $inc $f 2>&1 | grep -E 'error|warning' || echo clean
