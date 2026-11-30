@@ -80,6 +80,15 @@ unavailable, naming which of the two it waited for; an interruption ends that
 wait, and the wait begins again if the route is missing when the interruption
 ends.
 
+## Playback out of the foreground
+
+`PlaybackActivity` says when the output last consumed a period that held any
+sound, and reports once when the sound ends, on the device's own wakeups. An
+application that plays on in the background keeps the session across the
+guest's closed streams (`session::setKept`). While it is kept, a lost output
+device mutes the stream until the guest stops it, so that nothing moves to the
+speaker before the player has paused.
+
 ## Capture
 
 While the guest records, the device completes one receive buffer per period of

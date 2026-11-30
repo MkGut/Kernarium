@@ -33,6 +33,7 @@ final class PreferenceKeeper {
         if let on = model.showStatsToKeep { StatsPreference(defaults: defaults).keep(on) }
         if let on = model.pointerAsTouchToKeep { PointerPreference(defaults: defaults).keep(on) }
         if let on = model.heatLimitToKeep { HeatLimitPreference(defaults: defaults).keep(on) }
+        if let on = model.backgroundAudioToKeep { BackgroundAudioPreference(defaults: defaults).keep(on) }
         if let on = model.highRefreshToKeep { HighRefreshPreference(defaults: defaults).keep(on) }
         if let on = model.translatedLibrariesToKeep { TranslatedLibrariesPreference(defaults: defaults).keep(on) }
         if let on = model.jitToKeep { JitPreference(defaults: defaults).keep(on) }
@@ -43,6 +44,7 @@ final class PreferenceKeeper {
         withObservationTracking {
             _ = (model.displayOptionsToKeep, model.showStatsToKeep, model.pointerAsTouchToKeep, model.heatLimitToKeep)
             _ = model.highRefreshToKeep
+            _ = model.backgroundAudioToKeep
             _ = (model.translatedLibrariesToKeep, model.jitToKeep)
         } onChange: { [weak self] in
             // The model belongs to the main actor, so the change begins there;

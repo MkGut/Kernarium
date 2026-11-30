@@ -39,6 +39,7 @@ struct SessionSettingsSheet: View {
                     if model.capabilities.statistics { stats(session) }
                     // The thermal session runs in a normal run; Recovery has no HAL.
                     if normalSession { PerformanceSection() }
+                    if normalSession { backgroundPlayback }
                     if model.host.supportsPointer { pointer }
                     if let probe = model.inputProbe { inputProbe(probe) }
                     if normalSession, model.capabilities.adbOverNetwork || model.capabilities.textMessages {
@@ -124,7 +125,10 @@ struct SessionSettingsSheet: View {
         .onChange(of: model.fileBrowser?.browsing) { _, browsing in
             if browsing == true { detent = .large }
         }
-        .task { await model.watchSettings() }
+        .task(id: model.runsUnseen) {
+            guard !model.runsUnseen else { return }
+            await model.watchSettings()
+        }
         .onDisappear {
             model.fileBrowser?.sheetClosed()
             model.documentPickerProblem = nil
@@ -410,6 +414,20 @@ struct SessionSettingsSheet: View {
             .background(Color(.tertiarySystemFill), in: .rect(cornerRadius: 12, style: .continuous))
         }
         .padding(.vertical, 4)
+    }
+
+    private var backgroundPlayback: some View {
+        Section {
+            Toggle(isOn: Binding(
+                get: { model.backgroundAudioEnabled },
+                set: { model.backgroundAudioEnabled = $0 }
+            )) {
+                rowLabel("Background playback", symbol: "waveform")
+            }
+            .accessibilityIdentifier("background-playback")
+        } footer: {
+            Text("Music that is playing goes on when the screen locks or you switch apps. This uses more battery.")
+        }
     }
 
     // MARK: Pointer

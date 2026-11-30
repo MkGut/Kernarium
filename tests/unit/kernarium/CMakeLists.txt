@@ -218,6 +218,10 @@ uml_add_unit_test(NAME kernarium-loader-api-table
     COMMAND uml_kernarium_loader_memory_pressure_tests --table
     TIMEOUT 60
     LABELS kernarium)
+uml_add_unit_test(NAME kernarium-loader-audio-api
+    COMMAND uml_kernarium_loader_memory_pressure_tests --audio
+    TIMEOUT 60
+    LABELS kernarium)
 # The calls that write the guest's storage back: the runtime's report envelope
 # and the handle a sync pins (KernariumSettle.hpp, which the runtime compiles),
 # and what the loader forwards of them, with a runtime and without.

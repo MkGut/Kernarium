@@ -23,6 +23,7 @@ namespace {
 std::mutex lock;
 bool playbackNeeds {};
 bool captureNeeds {};
+bool keptNeeds {};
 // What the session holds from the last category apply() set: the plan, and the
 // category, mode and options the session itself reported right after. A later
 // apply() sets a category only when the plan or those reports differ, so that
@@ -36,6 +37,19 @@ NSUInteger heldOptions {};
 bool bluetoothRefused {};
 double playbackCycle {};
 double captureCycle {};
+
+bool& needsOf(Client client) noexcept
+{
+    switch (client) {
+    case Client::capture:
+        return captureNeeds;
+    case Client::kept:
+        return keptNeeds;
+    case Client::playback:
+        break;
+    }
+    return playbackNeeds;
+}
 
 /* The shortest IO cycle a client that needs the session asks for, or 0. */
 double preferredCycle() noexcept
@@ -172,7 +186,7 @@ bool otherAudioPlaying() noexcept
 bool acquire(Client client) noexcept
 {
     const std::lock_guard guard(lock);
-    bool& needs = client == Client::capture ? captureNeeds : playbackNeeds;
+    bool& needs = needsOf(client);
     const bool before = needs;
     needs = true;
     // The microphone starting, or built again after a route change that may
@@ -189,9 +203,11 @@ bool acquire(Client client) noexcept
 void release(Client client) noexcept
 {
     const std::lock_guard guard(lock);
-    (client == Client::capture ? captureNeeds : playbackNeeds) = false;
-    if (playbackNeeds || captureNeeds) {
-        (void)apply();
+    needsOf(client) = false;
+    if (playbackNeeds || captureNeeds || keptNeeds) {
+        // Keeping the session never takes it back from an app that has it.
+        if (client != Client::playback || captureNeeds)
+            (void)apply();
         return;
     }
     @try {
@@ -202,6 +218,21 @@ void release(Client client) noexcept
                 error:&error];
     } @catch (NSException*) {
     }
+}
+
+bool kept() noexcept
+{
+    const std::lock_guard guard(lock);
+    return keptNeeds;
+}
+
+bool setKept(bool wanted) noexcept
+{
+    if (wanted)
+        return acquire(Client::kept);
+    if (kept())
+        release(Client::kept);
+    return false;
 }
 
 void preferIoCycle(Client client, double seconds) noexcept
@@ -225,6 +256,16 @@ bool acquire(Client) noexcept
 }
 
 void release(Client) noexcept {}
+
+bool kept() noexcept
+{
+    return false;
+}
+
+bool setKept(bool) noexcept
+{
+    return false;
+}
 
 #endif
 

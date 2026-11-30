@@ -76,6 +76,18 @@ int kernarium_runtime_loader_set_gpu_hold(int held);
  * kernarium_runtime_guest_display_active_function. Returns the runtime's
  * answer, or -1 when no runtime is loaded. */
 int kernarium_runtime_loader_guest_display_active(void);
+/* Milliseconds since the host output last consumed a non-zero guest period,
+ * or -1 when none has been consumed in this run or no runtime is loaded. */
+int64_t kernarium_runtime_loader_guest_audio_idle_ms(void);
+/* Keeps the playback session across closed guest streams (1) or stops keeping
+ * it (0). Returns 1 when active, 0 when not kept or activation failed, and a
+ * negative value when no runtime is loaded or the argument is invalid. */
+int kernarium_runtime_loader_set_audio_session_kept(int kept);
+/* Delivers each audible-to-quiet transition off the main thread. Clearing the
+ * handler waits for an in-flight call, so its context may then be released. */
+int kernarium_runtime_loader_set_audio_quiet_handler(
+    _Nullable kernarium_audio_quiet_handler handler,
+    void* _Nullable context);
 /* The running guest's host-side figures; see
  * kernarium_runtime_read_statistics_function. Returns the runtime's answer, or
  * -ENODEV when no runtime is loaded. */

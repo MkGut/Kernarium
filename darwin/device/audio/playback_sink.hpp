@@ -2,6 +2,7 @@
 #pragma once
 
 #include "period_clock.hpp"
+#include "playback_activity.hpp"
 
 #include <cstdint>
 #include <memory>
@@ -78,7 +79,8 @@ public:
 
 /* The Apple output; `waker` is the device's. */
 [[nodiscard]] std::unique_ptr<PlaybackSink> makeApplePlaybackSink(
-    std::shared_ptr<const Waker> waker);
+    std::shared_ptr<const Waker> waker,
+    std::shared_ptr<PlaybackActivity> activity = {});
 
 /* An output that plays nothing: every period is discarded, and the device
  * completes it at the rate real playback would. For runs that must be silent,

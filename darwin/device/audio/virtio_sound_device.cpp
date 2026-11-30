@@ -82,11 +82,19 @@ constexpr auto minimumWake = std::chrono::microseconds(250);
 VirtioSoundDevice::VirtioSoundDevice(
     std::unique_ptr<PlaybackSink> sink,
     std::unique_ptr<CaptureSource> capture,
-    std::shared_ptr<PeriodClock> clock)
+    std::shared_ptr<PeriodClock> clock,
+    std::shared_ptr<PlaybackActivity> playbackActivity,
+    AudioQuietCallback audioQuietCallback,
+    void* audioQuietContext)
     : sink_(std::move(sink))
     , capture_(std::move(capture))
     , clock_(std::move(clock))
+    , playbackActivity_(std::move(playbackActivity))
+    , audioQuietCallback_(audioQuietCallback)
+    , audioQuietContext_(audioQuietContext)
 {
+    if (playbackActivity_ != nullptr)
+        deliveredQuietTransitions_ = playbackActivity_->quietTransitions();
     if (!sink_)
         throw std::invalid_argument("Virtio Sound requires a playback sink");
     if (!capture_)
@@ -227,8 +235,10 @@ uml::virtio::VhostUserQueueResult VirtioSoundDevice::processControl(
             .channels = protocol::channelCount,
             .bytesPerSample = protocol::bytesPerSample,
         };
-        if (!sink_->configure(selected))
+        if (!sink_->configure(selected)) {
+            deliverAudioQuietTransitions();
             return status(protocol::Status::ioError, responseCapacity);
+        }
         parameters_ = selected;
         state_ = StreamState::configured;
         return status(protocol::Status::ok, responseCapacity);
@@ -256,17 +266,23 @@ uml::virtio::VhostUserQueueResult VirtioSoundDevice::processControl(
             }
             state_ = StreamState::prepared;
         } else if (command == protocol::Request::pcmStart) {
-            if ((state_ != StreamState::prepared &&
-                 state_ != StreamState::stopped) ||
-                !sink_->start()) {
+            if (state_ != StreamState::prepared &&
+                state_ != StreamState::stopped) {
                 return status(protocol::Status::ioError, responseCapacity);
             }
+            const bool started = sink_->start();
+            deliverAudioQuietTransitions();
+            if (!started)
+                return status(protocol::Status::ioError, responseCapacity);
             state_ = StreamState::running;
             timePacedTransfers();
         } else if (command == protocol::Request::pcmStop) {
             if (state_ != StreamState::running)
                 return status(protocol::Status::ioError, responseCapacity);
             sink_->stop();
+            if (playbackActivity_ != nullptr)
+                playbackActivity_->outputUnavailable();
+            deliverAudioQuietTransitions();
             state_ = StreamState::stopped;
             for (auto& transfer : paced_)
                 transfer.timed = false;
@@ -276,6 +292,9 @@ uml::virtio::VhostUserQueueResult VirtioSoundDevice::processControl(
                 return status(protocol::Status::ioError, responseCapacity);
             }
             sink_->release();
+            if (playbackActivity_ != nullptr)
+                playbackActivity_->outputUnavailable();
+            deliverAudioQuietTransitions();
             state_ = StreamState::released;
             // A release returns every queued period at once.
             for (const auto& transfer : paced_)
@@ -314,6 +333,7 @@ uml::virtio::VhostUserQueueResult VirtioSoundDevice::processTransmit(
         }));
     }
     const auto enqueueResult = sink_->enqueue(requestId, pcm);
+    deliverAudioQuietTransitions();
     if (enqueueResult == PlaybackEnqueueResult::retry)
         return {};
     if (enqueueResult == PlaybackEnqueueResult::failed) {
@@ -354,6 +374,9 @@ uml::virtio::VhostUserQueueResult VirtioSoundDevice::processQueue(
 void VirtioSoundDevice::reset() noexcept
 {
     sink_->reset();
+    if (playbackActivity_ != nullptr)
+        playbackActivity_->outputUnavailable();
+    deliverAudioQuietTransitions();
     capture_->reset();
     captureState_ = StreamState::unconfigured;
     captureParameters_ = {};
@@ -382,6 +405,9 @@ void VirtioSoundDevice::drainEventSource()
     if (armed_ && *armed_ <= now)
         armed_.reset();
     sink_->handleEvents();
+    if (playbackActivity_ != nullptr)
+        playbackActivity_->checkQuiet(monotonicNanoseconds());
+    deliverAudioQuietTransitions();
     capture_->handleEvents();
     releasePacedTransfers(now);
     advanceCapture(now);
@@ -510,6 +536,17 @@ void VirtioSoundDevice::rearmClock()
         clock_->wakeAt(std::max(*next, clock_->now() + minimumWake));
     else
         clock_->cancel();
+}
+
+void VirtioSoundDevice::deliverAudioQuietTransitions() noexcept
+{
+    if (playbackActivity_ == nullptr || audioQuietCallback_ == nullptr)
+        return;
+    const auto transitions = playbackActivity_->quietTransitions();
+    while (deliveredQuietTransitions_ < transitions) {
+        ++deliveredQuietTransitions_;
+        audioQuietCallback_(audioQuietContext_);
+    }
 }
 
 uml::virtio::VhostUserQueueResult VirtioSoundDevice::processCaptureControl(

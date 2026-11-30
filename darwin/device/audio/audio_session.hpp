@@ -8,6 +8,8 @@ namespace uml::audio::session {
 enum class Client : std::uint8_t {
     playback,
     capture,
+    // The application keeping the session through a gap in the playback.
+    kept,
 };
 
 /* The process's one audio session, shared by the guest's playback and its
@@ -25,6 +27,12 @@ enum class Client : std::uint8_t {
  * is not counted. macOS has no audio session, and both calls do nothing. */
 [[nodiscard]] bool acquire(Client client) noexcept;
 void release(Client client) noexcept;
+
+/* Keeps the session active while the guest's stream is closed, or stops
+ * keeping it: one that mixes with nothing cannot be activated again from the
+ * background. It plays nothing. Returns whether the session is kept. */
+[[nodiscard]] bool setKept(bool kept) noexcept;
+[[nodiscard]] bool kept() noexcept;
 
 /* The IO cycle, in seconds, that `client` asks for while it holds the session
  * (0 asks for none). The session runs at the shortest cycle its clients ask

@@ -171,6 +171,9 @@ struct AppEntry {
             stated: HeatLimitLaunch.stated(in: environment))
         model.heatLimitOn = heat.isOn
         model.heatLimitDecidedByLaunch = !heat.keepsChanges
+        let backgroundAudio = BackgroundAudioPreference(defaults: defaults).launch(automated: !launch.isEmpty)
+        model.backgroundAudioEnabled = backgroundAudio.isEnabled
+        model.backgroundAudioDecidedByLaunch = !backgroundAudio.keepsChanges
         // Home's "120 Hz" is the person's last choice, off at first, unless the
         // launch is a harness's and decides for its run alone
         // (`HighRefreshPreference`).

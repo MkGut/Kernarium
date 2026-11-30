@@ -240,6 +240,19 @@ private final class FakeEffects: PauseEffects {
         defer { reads += 1 }
         return readings[min(reads, readings.count - 1)]
     }
+    var backgroundAudioAllowed = false
+    var guestAudioIdle: Duration?
+    func keepAudioSession(_ kept: Bool) -> Bool {
+        calls.append("keep(\(kept))")
+        return kept
+    }
+    func turnGuestScreenOff(until deadline: DispatchTime) -> GuestScreenOff {
+        calls.append("screen off")
+        return .turnedOff
+    }
+    func turnGuestScreenOn() { calls.append("screen on") }
+    func sendGuestMedia(_ command: GuestMediaCommand) { calls.append("media(\(command))") }
+    func monitorBackgroundAudio(_ monitor: BackgroundAudioMonitor?) { calls.append("monitor") }
 }
 
 @MainActor
@@ -263,6 +276,24 @@ struct PauseControllerTests {
         #expect(effects.calls == ["hold", "quiesce(background,wait)"])
         #expect(controller.phase == .paused)
         #expect(FileManager.default.fileExists(atPath: marker.url.path))
+    }
+
+    @Test func audioThatPlaysChangesNothingWithTheOptionOff() throws {
+        let (controller, effects, _) = try makeController()
+        effects.backgroundAudioAllowed = true
+        effects.guestAudioIdle = .zero
+        controller.guestDidStart()
+        controller.didEnterBackground()
+        controller.audioWentQuiet()
+        controller.backgroundAudioTick()
+        controller.audioOutputDisconnected()
+        controller.audioInterruptionBegan()
+        controller.audioInterruptionEnded(shouldResume: true)
+        controller.backgroundAudioMustEnd(reason: "limit")
+        #expect(!controller.remoteCommand(.play))
+        controller.willEnterForeground()
+        effects.pendingResume?()
+        #expect(effects.calls == ["hold", "quiesce(background,wait)", "release", "resume"])
     }
 
     @Test func foregroundReleasesThenResumesAndKeepsTheMarkerUntilBack() throws {

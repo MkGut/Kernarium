@@ -387,7 +387,10 @@ __attribute__((constructor)) void isolateGuestTimerFromApplicationThreads()
         api->set_camera_state_callback == nullptr ||
         api->set_camera_rotation == nullptr ||
         api->plan_camera_reserve == nullptr ||
-        api->set_memory_pressure_callback == nullptr) {
+        api->set_memory_pressure_callback == nullptr ||
+        api->guest_audio_idle_ms == nullptr ||
+        api->set_audio_session_kept == nullptr ||
+        api->set_audio_quiet_handler == nullptr) {
         std::fputs("Kernarium: runtime API validation failed\n", stderr);
         return false;
     }
@@ -1093,6 +1096,27 @@ extern "C" int kernarium_runtime_loader_guest_display_active(void)
 {
     const kernarium_runtime_api* runtime = api();
     return runtime == nullptr ? -1 : runtime->guest_display_active();
+}
+
+extern "C" int64_t kernarium_runtime_loader_guest_audio_idle_ms(void)
+{
+    const kernarium_runtime_api* runtime = api();
+    return runtime == nullptr ? -1 : runtime->guest_audio_idle_ms();
+}
+
+extern "C" int kernarium_runtime_loader_set_audio_session_kept(int kept)
+{
+    const kernarium_runtime_api* runtime = api();
+    return runtime == nullptr ? -ENODEV : runtime->set_audio_session_kept(kept);
+}
+
+extern "C" int kernarium_runtime_loader_set_audio_quiet_handler(
+    kernarium_audio_quiet_handler handler,
+    void* context)
+{
+    const kernarium_runtime_api* runtime = api();
+    return runtime == nullptr ? -ENODEV :
+        runtime->set_audio_quiet_handler(handler, context);
 }
 
 extern "C" int kernarium_runtime_loader_read_statistics(

@@ -767,6 +767,21 @@ final class AppModel {
             }
         }
     }
+    /// Whether the guest runs out of the foreground for its audio: the watches
+    /// that a suspension would have stopped stop for it.
+    var runsUnseen = false {
+        didSet {
+            guard runsUnseen != oldValue else { return }
+            if runsUnseen {
+                adbWatcher?.cancel()
+                adbWatcher = nil
+                session.reader.stop()
+            } else {
+                if session.adb { watchAdbOverNetwork() }
+                startScreenReaderWatch()
+            }
+        }
+    }
     /// The figures behind the screens, from the driver's readings.
     private(set) var statisticsMeter = StatsMeter()
     /// Holds back the readings that draw what the views show already.
@@ -820,6 +835,11 @@ final class AppModel {
     /// What is kept of the option across launches; nil where the launch
     /// decided it.
     var heatLimitToKeep: Bool? { heatLimitDecidedByLaunch ? nil : heatLimitOn }
+    /// Whether audio that plays goes on out of the foreground
+    /// (`BackgroundAudioPreference`).
+    var backgroundAudioEnabled = false
+    var backgroundAudioDecidedByLaunch = false
+    var backgroundAudioToKeep: Bool? { backgroundAudioDecidedByLaunch ? nil : backgroundAudioEnabled }
     /// The most frames a second the screen the window is on can show: 60 until
     /// the scene says (`screenDidChange`, on connection and on every move
     /// between screens), and then 120 on a ProMotion iPhone or iPad.

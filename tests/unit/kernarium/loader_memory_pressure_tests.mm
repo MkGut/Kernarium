@@ -155,13 +155,13 @@ void tableTests()
     check(!validApi(&api, KERNARIUM_RUNTIME_GUEST_ANDROID), "a table of another guest flavor was taken");
     check(!validApi(nullptr, KERNARIUM_RUNTIME_GUEST_LINUX), "a null table was taken");
 
-    for (const uint32_t version : {39U, 40U, 41U, 42U, 43U, 44U, 45U, KERNARIUM_RUNTIME_API_VERSION + 1U}) {
+    for (const uint32_t version : {39U, 40U, 41U, 42U, 43U, 44U, 45U, 46U, KERNARIUM_RUNTIME_API_VERSION + 1U}) {
         api = fullTable(version);
         check(!validApi(&api, KERNARIUM_RUNTIME_GUEST_LINUX), "a table of another version was taken");
     }
 
     api = fullTable(KERNARIUM_RUNTIME_API_VERSION);
-    api.struct_size = offsetof(kernarium_runtime_api, set_memory_pressure_callback);
+    api.struct_size = offsetof(kernarium_runtime_api, set_audio_quiet_handler);
     check(!validApi(&api, KERNARIUM_RUNTIME_GUEST_LINUX), "a table without the last entry was taken");
 
     api = fullTable(KERNARIUM_RUNTIME_API_VERSION);
@@ -172,8 +172,68 @@ void tableTests()
     api.set_memory_pressure_callback = nullptr;
     check(!validApi(&api, KERNARIUM_RUNTIME_GUEST_LINUX), "a table without set_memory_pressure_callback was taken");
 
+    api = fullTable(KERNARIUM_RUNTIME_API_VERSION);
+    api.guest_audio_idle_ms = nullptr;
+    check(!validApi(&api, KERNARIUM_RUNTIME_GUEST_LINUX), "a table without guest_audio_idle_ms was taken");
+
+    api = fullTable(KERNARIUM_RUNTIME_API_VERSION);
+    api.set_audio_session_kept = nullptr;
+    check(!validApi(&api, KERNARIUM_RUNTIME_GUEST_LINUX), "a table without set_audio_session_kept was taken");
+
+    api = fullTable(KERNARIUM_RUNTIME_API_VERSION);
+    api.set_audio_quiet_handler = nullptr;
+    check(!validApi(&api, KERNARIUM_RUNTIME_GUEST_LINUX), "a table without set_audio_quiet_handler was taken");
+
     std::puts("loader table: ok");
     std::fflush(stdout);
+}
+
+kernarium_audio_quiet_handler quietHandlerSeen;
+void* quietContextSeen;
+
+void quietHandler(void* context)
+{
+    quietContextSeen = context;
+}
+
+void audioApiTests()
+{
+    selectedApi.store(nullptr);
+    check(kernarium_runtime_loader_guest_audio_idle_ms() == -1,
+        "idle time without a runtime is not -1");
+    check(kernarium_runtime_loader_set_audio_session_kept(1) == -ENODEV,
+        "keeping without a runtime is not -ENODEV");
+    check(kernarium_runtime_loader_set_audio_quiet_handler(
+              quietHandler, &quietContextSeen) == -ENODEV,
+        "setting a quiet handler without a runtime is not -ENODEV");
+
+    static kernarium_runtime_api table;
+    table = fullTable(KERNARIUM_RUNTIME_API_VERSION);
+    table.guest_audio_idle_ms = [] { return int64_t {17}; };
+    table.set_audio_session_kept = [](int kept) { return kept == 1 ? 1 : 0; };
+    table.set_audio_quiet_handler = [](
+                                        kernarium_audio_quiet_handler handler,
+                                        void* context) {
+        quietHandlerSeen = handler;
+        quietContextSeen = context;
+        return 0;
+    };
+    selectedApi.store(&table);
+    check(kernarium_runtime_loader_guest_audio_idle_ms() == 17,
+        "idle time did not reach the runtime");
+    check(kernarium_runtime_loader_set_audio_session_kept(1) == 1,
+        "kept did not reach the runtime");
+    check(kernarium_runtime_loader_set_audio_session_kept(0) == 0,
+        "release did not reach the runtime");
+    check(kernarium_runtime_loader_set_audio_quiet_handler(
+              quietHandler, &quietContextSeen) == 0 &&
+            quietHandlerSeen == quietHandler &&
+            quietContextSeen == &quietContextSeen,
+        "the quiet callback or context did not reach the runtime");
+    check(kernarium_runtime_loader_set_audio_quiet_handler(nullptr, nullptr) ==
+            0 && quietHandlerSeen == nullptr && quietContextSeen == nullptr,
+        "clearing the quiet callback did not reach the runtime");
+    selectedApi.store(nullptr);
 }
 
 /* ---- The calls that write the guest's storage back. ---- */
@@ -460,6 +520,10 @@ int main(int argc, char** argv)
     @autoreleasepool {
         if (argc > 1 && std::strcmp(argv[1], "--table") == 0) {
             tableTests();
+            return 0;
+        }
+        if (argc > 1 && std::strcmp(argv[1], "--audio") == 0) {
+            audioApiTests();
             return 0;
         }
         if (argc > 1 && std::strcmp(argv[1], "--settle") == 0) {

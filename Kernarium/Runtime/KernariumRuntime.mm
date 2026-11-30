@@ -32,6 +32,7 @@
 #endif
 
 #include "audio/in_process_service.hpp"
+#include "audio/audio_session.hpp"
 #include "audio/microphone_switch.hpp"
 #include "platform/host_environment.hpp"
 #include "platform/microphone_authorization.hpp"
@@ -252,6 +253,86 @@ std::atomic_bool pageCacheTrimmingRequested;
 /* How many times this launch's guest has restarted, for the statistics
  * readings: stored when a boot starts, with no guest running. */
 std::atomic<std::uint32_t> bootIndex;
+
+class AudioQuietReceiver final {
+public:
+    void set(kernarium_audio_quiet_handler handler, void* context)
+    {
+        std::unique_lock lock(mutex_);
+        handler_ = nullptr;
+        context_ = nullptr;
+        callsEnded_.wait(lock, [this] { return calls_ == 0; });
+        handler_ = handler;
+        context_ = handler == nullptr ? nullptr : context;
+    }
+
+    void publish() noexcept
+    {
+        kernarium_audio_quiet_handler handler {};
+        void* context {};
+        {
+            const std::lock_guard lock(mutex_);
+            handler = handler_;
+            context = context_;
+            if (handler == nullptr)
+                return;
+            ++calls_;
+        }
+        try {
+            handler(context);
+        } catch (...) {
+        }
+        {
+            const std::lock_guard lock(mutex_);
+            if (--calls_ == 0)
+                callsEnded_.notify_all();
+        }
+    }
+
+private:
+    std::mutex mutex_;
+    std::condition_variable callsEnded_;
+    kernarium_audio_quiet_handler handler_ {};
+    void* context_ {};
+    std::size_t calls_ {};
+};
+
+AudioQuietReceiver& audioQuietReceiver()
+{
+    static auto& receiver = *new AudioQuietReceiver;
+    return receiver;
+}
+
+std::shared_ptr<uml::audio::PlaybackActivity>& audioPlaybackActivity()
+{
+    static auto& activity = *new std::shared_ptr<uml::audio::PlaybackActivity>(
+        std::make_shared<uml::audio::PlaybackActivity>());
+    return activity;
+}
+
+void publishAudioQuiet(void*)
+{
+    audioQuietReceiver().publish();
+}
+
+class AudioRunScope final {
+public:
+    AudioRunScope()
+    {
+        audioQuietReceiver().set(nullptr, nullptr);
+        (void)uml::audio::session::setKept(false);
+        audioPlaybackActivity()->reset();
+    }
+
+    ~AudioRunScope()
+    {
+        audioQuietReceiver().set(nullptr, nullptr);
+        (void)uml::audio::session::setKept(false);
+        audioPlaybackActivity()->reset();
+    }
+    AudioRunScope(const AudioRunScope&) = delete;
+    AudioRunScope& operator=(const AudioRunScope&) = delete;
+};
 
 /* Runs with the receiver's mutex held, which is what makes clearing the
  * receiver wait for a call in progress. */
@@ -1839,8 +1920,11 @@ private:
         boot->keyboard =
             std::make_unique<uml::input::virtio::InProcessInputService>(
                 uml::input::virtio::DeviceKind::keyboard);
-        boot->audio = uml::audio::makeInProcessService(
-            {.microphone = microphoneSwitch()});
+        boot->audio = uml::audio::makeInProcessService({
+            .microphone = microphoneSwitch(),
+            .playbackActivity = audioPlaybackActivity(),
+            .audioQuietCallback = publishAudioQuiet,
+        });
         if (!uml::platform::videoDecodeCapabilities().empty())
             boot->video = uml::video::makeInProcessService(
                 sharedMemoryRegions_);
@@ -2302,6 +2386,7 @@ int runtimeRun(
             std::fputs("Kernarium: invalid boot request\n", stderr);
             return -UML_EMULATOR_INVALID_ARGUMENT;
         }
+        AudioRunScope audioRunScope;
         /* Read only from a request large enough to hold it, and no further
          * than the longest key: the string is the caller's. */
         std::string adbPublicKey;
@@ -3032,6 +3117,31 @@ int runtimeGuestDisplayActive()
     return active.has_value() ? (*active ? 1 : 0) : -1;
 }
 
+int64_t runtimeGuestAudioIdleMs()
+{
+    return audioPlaybackActivity()->idleMilliseconds(
+        uml::audio::monotonicNanoseconds());
+}
+
+int runtimeSetAudioSessionKept(int kept)
+{
+    if (kept != 0 && kept != 1)
+        return -EINVAL;
+    if (kept == 0) {
+        (void)uml::audio::session::setKept(false);
+        return 0;
+    }
+    return uml::audio::session::setKept(true) ? 1 : 0;
+}
+
+int runtimeSetAudioQuietHandler(
+    kernarium_audio_quiet_handler handler,
+    void* context)
+{
+    audioQuietReceiver().set(handler, context);
+    return 0;
+}
+
 int runtimeReadStatistics(kernarium_runtime_statistics* statistics)
 {
     if (statistics == nullptr || statistics->struct_size < sizeof(*statistics))
@@ -3533,6 +3643,9 @@ const kernarium_runtime_api runtimeApi {
     .set_camera_rotation = runtimeSetCameraRotation,
     .plan_camera_reserve = runtimePlanCameraReserve,
     .set_memory_pressure_callback = runtimeSetMemoryPressureCallback,
+    .guest_audio_idle_ms = runtimeGuestAudioIdleMs,
+    .set_audio_session_kept = runtimeSetAudioSessionKept,
+    .set_audio_quiet_handler = runtimeSetAudioQuietHandler,
 };
 
 } // namespace

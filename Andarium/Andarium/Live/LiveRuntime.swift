@@ -4,6 +4,7 @@ import AndariumCore
 import Foundation
 import GuestHostCore
 import Observation
+import os
 import UIKit
 
 /// The guest console, read on the runtime's thread for the boot's milestones.
@@ -61,6 +62,9 @@ final class LiveRuntime: RuntimeDriver {
     /// The effects of the pause, on the one serial queue of the runtime calls
     /// that wait: a stop is delivered on it too.
     private let pauseEffects: LivePauseEffects
+    private let backgroundAudio: BackgroundAudioControls
+    /// The media commands sent to the guest, in their order.
+    private var mediaCommands: Task<Void, Never>?
     /// Counts the time the guest runs, for the limits of adb operations and
     /// the boot screen's notice that a start is slow: it stops while the
     /// application holds the guest paused, and while it is away before the
@@ -281,11 +285,18 @@ final class LiveRuntime: RuntimeDriver {
         let effects = LivePauseEffects()
         pauseEffects = effects
         pause = PauseController(effects: effects, marker: marker, runClock: clock)
+        backgroundAudio = BackgroundAudioControls(controller: pause)
         // The boot screen counts a start by the guest's running time, not by
         // the wall clock: neither a span in the background nor a correction of
         // the date moves it.
         model.clock = { [clock] in clock.seconds }
         effects.statistics = { [weak self] in await self?.readStatistics() }
+        effects.freeSpace = freeSpace
+        effects.cameraIsFree = { [weak model] in model.map { $0.cameraCapture == .idle } ?? false }
+        effects.controller = pause
+        effects.sendMedia = { [weak self] in self?.sendMedia($0) }
+        effects.monitorChanged = { [weak self] in self?.backgroundAudioChanged($0) }
+        pause.playsInBackground = { [weak model] in model?.backgroundAudioEnabled ?? false }
         model.microphone = MicrophoneController(model: model, source: SystemMicrophoneSource()) {
             // The runtime is told the setting and never asks the system
             // itself; a guest records silence while access is out of reach.
@@ -1181,6 +1192,7 @@ final class LiveRuntime: RuntimeDriver {
         view = nil
         geometry = nil
         launching = false
+        backgroundAudio.stop()
         UIApplication.shared.isIdleTimerDisabled = false
         print(ConsoleReport.runtimeReturned(result))
         // A start that reached sys.boot_completed and ended with Android's own
@@ -1614,7 +1626,13 @@ final class LiveRuntime: RuntimeDriver {
         thermalObserver = NotificationCenter.default.addObserver(
             forName: ProcessInfo.thermalStateDidChangeNotification, object: nil, queue: .main
         ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.reportThermalState(.change) }
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.reportThermalState(.change)
+                if ThermalSource.current() >= .critical {
+                    self.pause.backgroundAudioMustEnd(reason: "critical thermal state")
+                }
+            }
         }
     }
 
@@ -1794,6 +1812,9 @@ final class LiveRuntime: RuntimeDriver {
                 $0.updateSpaceWatch()
             }),
             (UIApplication.willTerminateNotification, { $0.pause.willTerminate() }),
+            (UIApplication.didReceiveMemoryWarningNotification, {
+                $0.pause.backgroundAudioMustEnd(reason: "memory warning")
+            }),
             (UIApplication.didBecomeActiveNotification, { $0.didBecomeActive() }),
         ]
         observers = edges.map { name, edge in
@@ -1817,6 +1838,7 @@ final class LiveRuntime: RuntimeDriver {
         }
         guard let model else { return }
         model.applicationActive = true
+        backgroundAudio.stop()
         let free = freeSpace()
         model.host.freeStorageBytes = free
         // A guest paused for space waits for the person, who may have made
@@ -1825,6 +1847,26 @@ final class LiveRuntime: RuntimeDriver {
         model.microphone?.refresh()
         model.location?.refresh()
         model.camera?.refresh()
+    }
+
+    private func backgroundAudioChanged(_ monitor: BackgroundAudioMonitor?) {
+        model?.runsUnseen = monitor != nil
+        backgroundAudio.monitorChanged(monitor)
+    }
+
+    private func sendMedia(_ command: GuestMediaCommand) {
+        let operations = operations
+        mediaCommands = Task { [mediaCommands] in
+            await mediaCommands?.value
+            do {
+                let result = try await operations.shell(command.shellCommand, limit: .seconds(5))
+                if let code = result.exitCode, code != 0 {
+                    print("Andarium: media \(command.rawValue) was refused (\(code))")
+                }
+            } catch {
+                print("Andarium: media \(command.rawValue) was not sent: \(error.localizedDescription)")
+            }
+        }
     }
 
     private func observeRotationPolicy() {
@@ -1847,6 +1889,40 @@ final class LiveRuntime: RuntimeDriver {
 @MainActor
 final class LivePauseEffects: PauseEffects {
     private let queue = DispatchQueue(label: "com.imxieyi.andarium.guest-sync", qos: .userInitiated)
+    private var monitorTimer: DispatchSourceTimer?
+    private var quietAssertion: PauseTaskAssertion?
+    private var processorSample: (at: UInt64, used: Double)?
+
+    weak var controller: PauseController?
+    var freeSpace: @Sendable () -> UInt64 = { AppEntry.freeStorageBytes() }
+    var cameraIsFree: @MainActor () -> Bool = { true }
+    var sendMedia: @MainActor (GuestMediaCommand) -> Void = { _ in }
+    var monitorChanged: @MainActor (BackgroundAudioMonitor?) -> Void = { _ in }
+
+    var backgroundAudioAllowed: Bool {
+        // A camera video would make the GPU's hold wait for it.
+        cameraIsFree() && BackgroundAudioLimits.allows(
+            freeStorageBytes: freeSpace(), thermalState: ThermalSource.current(),
+            availableMemoryBytes: UInt64(os_proc_available_memory()), cpuShare: processorShare())
+    }
+
+    /// The share of one core this process used since the last tick, nil before
+    /// the first and over too short a span to say.
+    private func processorShare() -> Double? {
+        var usage = rusage()
+        guard monitorTimer != nil, getrusage(RUSAGE_SELF, &usage) == 0 else { return nil }
+        let used = Double(usage.ru_utime.tv_sec + usage.ru_stime.tv_sec)
+            + Double(usage.ru_utime.tv_usec + usage.ru_stime.tv_usec) / 1e6
+        let now = DispatchTime.now().uptimeNanoseconds
+        guard let last = processorSample else {
+            processorSample = (now, used)
+            return nil
+        }
+        let span = Double(now - last.at) / 1e9
+        guard span >= 20 else { return nil }
+        processorSample = (now, used)
+        return (used - last.used) / span
+    }
 
     func holdGuestGPU() {
         let result = kernarium_runtime_loader_set_gpu_hold(1)
@@ -1856,6 +1932,76 @@ final class LivePauseEffects: PauseEffects {
     func releaseGuestGPU() {
         let result = kernarium_runtime_loader_set_gpu_hold(0)
         print("Andarium: guest GPU requests released (\(result))")
+    }
+
+    var guestAudioIdle: Duration? {
+        let idle = kernarium_runtime_loader_guest_audio_idle_ms()
+        return idle < 0 ? nil : .milliseconds(idle)
+    }
+
+    func keepAudioSession(_ kept: Bool) -> Bool {
+        kernarium_runtime_loader_set_audio_session_kept(kept ? 1 : 0) == 1
+    }
+
+    func turnGuestScreenOff(until deadline: DispatchTime) -> GuestScreenOff {
+        guard kernarium_runtime_loader_guest_display_active() != 0 else { return .wasOff }
+        pressPower()
+        while kernarium_runtime_loader_guest_display_active() != 0 {
+            guard DispatchTime.now() < deadline else { return .stayedOn }
+            Thread.sleep(forTimeInterval: 0.01)
+        }
+        return .turnedOff
+    }
+
+    func turnGuestScreenOn() {
+        if kernarium_runtime_loader_guest_display_active() == 0 { pressPower() }
+    }
+
+    private func pressPower() {
+        kernarium_runtime_loader_send_key(GuestKey.power.rawValue, 1)
+        kernarium_runtime_loader_send_key(GuestKey.power.rawValue, 0)
+    }
+
+    func sendGuestMedia(_ command: GuestMediaCommand) {
+        sendMedia(command)
+    }
+
+    func monitorBackgroundAudio(_ monitor: BackgroundAudioMonitor?) {
+        monitorTimer?.cancel()
+        monitorTimer = nil
+        if monitor == nil { processorSample = nil }
+        let timer: DispatchSourceTimer? = switch monitor {
+        // The first is soon, for audio that stopped before the handler was set.
+        case .audible: tick(after: .seconds(2), every: .seconds(30), leeway: .seconds(5))
+        case .quiet: tick(after: .seconds(1), every: .seconds(1), leeway: .milliseconds(100))
+        case nil: nil
+        }
+        if monitor == .quiet {
+            quietAssertion = quietAssertion ?? PauseTaskAssertion(named: "background-audio") { [weak self] in
+                self?.controller?.backgroundAudioMustEnd(reason: "background time ended")
+            }
+        } else {
+            quietAssertion?.end()
+            quietAssertion = nil
+        }
+        _ = kernarium_runtime_loader_set_audio_quiet_handler(
+            monitor == nil ? nil : backgroundAudioBecameQuiet,
+            monitor == nil ? nil : Unmanaged.passUnretained(self).toOpaque())
+        monitorTimer = timer
+        if monitor != nil, processorSample == nil { _ = processorShare() }
+        monitorChanged(monitor)
+    }
+
+    private func tick(
+        after first: DispatchTimeInterval, every interval: DispatchTimeInterval, leeway: DispatchTimeInterval
+    ) -> DispatchSourceTimer {
+        let timer = DispatchSource.makeTimerSource(queue: .main)
+        timer.schedule(deadline: .now() + first, repeating: interval, leeway: leeway)
+        timer.setEventHandler { [weak self] in
+            MainActor.assumeIsolated { self?.controller?.backgroundAudioTick() }
+        }
+        timer.resume()
+        return timer
     }
 
     func flushGuest(until deadline: DispatchTime?) {
@@ -1939,15 +2085,26 @@ final class LivePauseEffects: PauseEffects {
     }
 }
 
+/// The runtime's word that the guest's audio went quiet, off the main thread.
+/// The runtime waits for a call in flight before it drops the handler.
+nonisolated private func backgroundAudioBecameQuiet(_ context: UnsafeMutableRawPointer?) {
+    guard let context else { return }
+    let effects = Unmanaged<LivePauseEffects>.fromOpaque(context).takeUnretainedValue()
+    Task { @MainActor in effects.controller?.audioWentQuiet() }
+}
+
 /// A background-task assertion that keeps the process scheduled until it ends:
 /// the caller ends it, or iOS expires it. Ending it twice is harmless.
 @MainActor
 final class PauseTaskAssertion {
     private var identifier = UIBackgroundTaskIdentifier.invalid
 
-    init(named name: String) {
+    init(named name: String, onExpiration: @escaping @MainActor () -> Void = {}) {
         identifier = UIApplication.shared.beginBackgroundTask(withName: name) { [weak self] in
-            MainActor.assumeIsolated { self?.end() }
+            MainActor.assumeIsolated {
+                onExpiration()
+                self?.end()
+            }
         }
     }
 

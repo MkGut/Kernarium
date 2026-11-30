@@ -14704,6 +14704,20 @@
           }
         }
       }
+    },
+    "Background playback" : {
+      "localizations" : {
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "バックグラウンド再生" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "后台播放" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "背景播放" } }
+      }
+    },
+    "Music that is playing goes on when the screen locks or you switch apps. This uses more battery." : {
+      "localizations" : {
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "再生中の音楽は、画面をロックしたりほかのアプリに切り替えたりしても続きます。バッテリーの消費が増えます。" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "锁定屏幕或切换App时，正在播放的音乐会继续播放。这会增加耗电。" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "鎖定螢幕或切換App時，正在播放的音樂會繼續播放。這會增加耗電。" } }
+      }
     }
   },
   "version" : "1.0"

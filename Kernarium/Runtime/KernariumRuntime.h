@@ -5,7 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define KERNARIUM_RUNTIME_API_VERSION 46U
+#define KERNARIUM_RUNTIME_API_VERSION 47U
 
 #if defined(__OBJC__)
 @class MTKView;
@@ -1134,6 +1134,25 @@ typedef void (*kernarium_runtime_memory_pressure_callback)(
 typedef void (*kernarium_runtime_set_memory_pressure_callback_function)(
     kernarium_runtime_memory_pressure_callback callback,
     void* context);
+/* Milliseconds since the host output last consumed a period with any non-zero
+ * sample; -1 if none has been consumed in this run. Muted, discarded and
+ * all-zero periods do not count. */
+typedef int64_t (*kernarium_runtime_guest_audio_idle_ms_function)(void);
+/* Keeps the playback session active across closed guest streams. A value of 1
+ * registers the kept client and may activate the current session plan; it
+ * returns 1 if active, 0 if activation failed, and -EINVAL for other values.
+ * A value of 0 unregisters it and returns 0. */
+typedef int (*kernarium_runtime_set_audio_session_kept_function)(int kept);
+typedef void (*kernarium_audio_quiet_handler)(void* context);
+/* Sets the one guest-audio quiet receiver. It is called off the main thread
+ * once per audible-to-quiet transition, immediately when the output stops,
+ * mutes or faults, or after one second without a non-zero period while the
+ * stream still runs. The latter is detected on existing device wakeups.
+ * Clearing or replacing the receiver waits until no call to its previous
+ * value is running or will start; the callback must not call this function. */
+typedef int (*kernarium_runtime_set_audio_quiet_handler_function)(
+    kernarium_audio_quiet_handler handler,
+    void* context);
 
 /* The application resolves only this versioned getter after loading exactly
  * one runtime framework. The table is immutable and remains valid until
@@ -1187,6 +1206,10 @@ typedef struct kernarium_runtime_api {
     kernarium_runtime_plan_camera_reserve_function plan_camera_reserve;
     kernarium_runtime_set_memory_pressure_callback_function
         set_memory_pressure_callback;
+    kernarium_runtime_guest_audio_idle_ms_function guest_audio_idle_ms;
+    kernarium_runtime_set_audio_session_kept_function set_audio_session_kept;
+    kernarium_runtime_set_audio_quiet_handler_function
+        set_audio_quiet_handler;
 } kernarium_runtime_api;
 
 #if defined(__GNUC__)

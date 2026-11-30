@@ -22,7 +22,10 @@ public:
     VirtioSoundDevice(
         std::unique_ptr<PlaybackSink> sink,
         std::unique_ptr<CaptureSource> capture,
-        std::shared_ptr<PeriodClock> clock);
+        std::shared_ptr<PeriodClock> clock,
+        std::shared_ptr<PlaybackActivity> playbackActivity = {},
+        AudioQuietCallback audioQuietCallback = nullptr,
+        void* audioQuietContext = nullptr);
     ~VirtioSoundDevice() override;
 
     [[nodiscard]] const char* name() const noexcept override;
@@ -90,10 +93,15 @@ private:
     [[nodiscard]] std::chrono::nanoseconds capturePeriod() const noexcept;
     void advanceCapture(ClockTime now);
     void rearmClock();
+    void deliverAudioQuietTransitions() noexcept;
 
     std::unique_ptr<PlaybackSink> sink_;
     std::unique_ptr<CaptureSource> capture_;
     std::shared_ptr<PeriodClock> clock_;
+    std::shared_ptr<PlaybackActivity> playbackActivity_;
+    AudioQuietCallback audioQuietCallback_ {};
+    void* audioQuietContext_ {};
+    std::uint64_t deliveredQuietTransitions_ {};
     StreamState state_ {StreamState::unconfigured};
     PlaybackParameters parameters_ {};
     // Transfers handed to the sink, or held for pacing, whose completions

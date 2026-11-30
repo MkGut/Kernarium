@@ -64,6 +64,7 @@ struct NotificationFlags final {
     std::atomic_bool engineChanged {};
     std::atomic<std::uint64_t> engineNumber {};
 #if TARGET_OS_IPHONE
+    std::atomic_bool oldDeviceUnavailable {};
     /* What the system reported about an interruption: its beginning, or its
      * end with the system's advice on resuming, which belongs to that end. The
      * events are kept in the order they came, because the device thread acts on
@@ -151,6 +152,7 @@ struct PlaybackState final {
         AVAudioPCMBuffer* __strong buffer {};
         std::atomic<std::uint64_t> ticket {};
         std::uint64_t requestId {};
+        std::atomic_bool nonZero {};
     };
 
     explicit PlaybackState(std::shared_ptr<const Waker> source)
@@ -388,13 +390,16 @@ enum class EngineStart : std::uint8_t {
 
 class ApplePlaybackSink final : public PlaybackSink {
 public:
-    explicit ApplePlaybackSink(std::shared_ptr<const Waker> waker)
+    ApplePlaybackSink(std::shared_ptr<const Waker> waker,
+        std::shared_ptr<PlaybackActivity> activity)
         : wake_(std::move(waker))
+        , activity_(std::move(activity))
         , notifications_(std::make_shared<NotificationFlags>(wake_))
         , state_(std::make_shared<PlaybackState>(wake_))
         , engine_([[AVAudioEngine alloc] init])
         , player_([[AVAudioPlayerNode alloc] init])
     {
+        (void)monotonicNanoseconds();
         [engine_ attachNode:player_];
         configurationObserver_ =
             observeEngine(engine_, notifications_->nextEngine(), notifications_);
@@ -405,9 +410,16 @@ public:
             addObserverForName:AVAudioSessionRouteChangeNotification
                         object:[AVAudioSession sharedInstance]
                          queue:nil
-                    usingBlock:^(NSNotification*) {
-                      if (const auto flags = weakNotifications.lock())
+                    usingBlock:^(NSNotification* notification) {
+                      if (const auto flags = weakNotifications.lock()) {
+                          const NSNumber* reason = notification.userInfo[
+                              AVAudioSessionRouteChangeReasonKey];
+                          if (reason.unsignedIntegerValue ==
+                              AVAudioSessionRouteChangeReasonOldDeviceUnavailable)
+                              flags->oldDeviceUnavailable.store(
+                                  true, std::memory_order_release);
                           flags->signal(flags->configurationChanged);
+                      }
                     }];
         if (@available(iOS 27.0, *)) {
             /* iOS 27 replaces the interruption notification with two: the
@@ -528,6 +540,8 @@ public:
             configured_ = false;
             prepared_ = false;
             running_ = false;
+            if (activity_ != nullptr)
+                activity_->outputUnavailable();
             state_ = std::make_shared<PlaybackState>(wake_);
             auto state = state_;
             state->slotCount = parameters.bufferBytes / parameters.periodBytes;
@@ -673,11 +687,19 @@ public:
         } @catch (NSException*) {
         }
         running_ = false;
+        if (activity_ != nullptr)
+            activity_->outputUnavailable();
 #if TARGET_OS_IPHONE
         cancelMuteTimer();
-        // A stopped stream waits for no route: its periods go back to the
-        // player, which holds them, and start() asks again.
-        if (routeWait_.waiting()) {
+        const bool routeDisconnected = routeDisconnectBlocked_;
+        routeDisconnectBlocked_ = false;
+        // A stopped stream no longer waits for a missing route.
+        if (routeDisconnected) {
+            routeWait_.end();
+            abortPending();
+            if (!interrupted_)
+                endStreamMute();
+        } else if (routeWait_.waiting()) {
             routeWait_.end();
             if (!interrupted_)
                 leaveMute();
@@ -697,8 +719,11 @@ public:
         }
         abortPending();
         deactivateSession();
+        if (activity_ != nullptr)
+            activity_->outputUnavailable();
 #if TARGET_OS_IPHONE
         endStreamMute();
+        routeDisconnectBlocked_ = false;
 #endif
         prepared_ = false;
         running_ = false;
@@ -716,8 +741,11 @@ public:
         } @catch (NSException*) {
         }
         deactivateSession();
+        if (activity_ != nullptr)
+            activity_->outputUnavailable();
 #if TARGET_OS_IPHONE
         endStreamMute();
+        routeDisconnectBlocked_ = false;
 #endif
         try {
             state_ = std::make_shared<PlaybackState>(wake_);
@@ -772,6 +800,9 @@ public:
 
             ticket = state->nextTicket++;
             selected->requestId = requestId;
+            const bool nonZero = std::any_of(pcm.begin(), pcm.end(),
+                [](std::uint8_t byte) { return byte != 0; });
+            selected->nonZero.store(nonZero, std::memory_order_relaxed);
             selected->ticket.store(ticket, std::memory_order_release);
             [[maybe_unused]] const auto queued =
                 state->pending.fetch_add(1, std::memory_order_release);
@@ -803,6 +834,13 @@ public:
     {
         @try {
 #if TARGET_OS_IPHONE
+            const bool oldDeviceUnavailable =
+                notifications_->oldDeviceUnavailable.exchange(
+                    false, std::memory_order_acq_rel);
+            if (oldDeviceUnavailable && running_ && session::kept()) {
+                routeDisconnectBlocked_ = true;
+                enterMute("Audio muted: the output device was disconnected\n");
+            }
             applyInterruptionEvents();
 #endif
             watchPace();
@@ -820,6 +858,8 @@ public:
                 notifications_->engineChanged.exchange(
                     false, std::memory_order_acq_rel);
             if (configurationChanged && configured_) {
+                if (running_ && activity_ != nullptr)
+                    activity_->outputUnavailable();
                 [player_ stop];
                 [engine_ stop];
                 // A muted sink's periods belong to the mute clock.
@@ -841,7 +881,8 @@ public:
                 if (running_)
                     faulted_ = false;
             }
-            if (configurationChanged && running_ && !mutedNow()) {
+            if (configurationChanged && running_ && !mutedNow() &&
+                !routeDisconnectBlocked_) {
                 auto result = OutputStart::failed;
                 bool refused = false;
                 if (activateSession()) {
@@ -892,6 +933,9 @@ private:
         std::uint64_t requestId)
     {
         const auto epoch = state->epoch.load(std::memory_order_acquire);
+        const auto activity = activity_;
+        const bool nonZero = state->slots[index].nonZero.load(
+            std::memory_order_relaxed);
         [player_
             scheduleBuffer:state->slots[index].buffer
             completionCallbackType:AVAudioPlayerNodeCompletionDataConsumed
@@ -902,6 +946,8 @@ private:
               auto expected = ticket;
               if (slot.ticket.compare_exchange_strong(
                       expected, 0, std::memory_order_acq_rel)) {
+                  if (activity != nullptr)
+                      activity->periodConsumed(nonZero, monotonicNanoseconds());
                   state->finish(requestId, PlaybackOutcome::played,
                       state->outputLatencyBytes.load(
                           std::memory_order_relaxed));
@@ -985,6 +1031,8 @@ private:
     void enterMute(const char* line =
                        "Audio muted: another app holds the audio session\n")
     {
+        if (activity_ != nullptr)
+            activity_->outputUnavailable();
         const auto now = Clock::now();
         if (!muted_) {
             muted_ = true;
@@ -1050,6 +1098,10 @@ private:
     {
         if (!resumeRecommended && session::otherAudioPlaying())
             return;
+        if (routeDisconnectBlocked_) {
+            interrupted_ = false;
+            return;
+        }
         if (!muted_) {
             interrupted_ = false;
             return;
@@ -1211,6 +1263,15 @@ private:
      * failure of the engine itself ends the mute too, as a fault. */
     void completeResume()
     {
+        if (notifications_->oldDeviceUnavailable.exchange(
+                false, std::memory_order_acq_rel) && running_ &&
+            session::kept()) {
+            routeDisconnectBlocked_ = true;
+            enterMute("Audio muted: the output device was disconnected\n");
+            return;
+        }
+        if (routeDisconnectBlocked_)
+            return;
         bool playing = false;
         @try {
             NSError* error = nil;
@@ -1230,6 +1291,8 @@ private:
         } @catch (NSException*) {
         }
         if (playing) {
+            if (activity_ != nullptr)
+                activity_->outputAvailable();
             faulted_ = false;
             lastResumed_ = Clock::now();
             if (muteLogged_) {
@@ -1259,6 +1322,17 @@ private:
         while (state->pending.load(std::memory_order_acquire) != 0 &&
                muteClock_.take(now)) {
             completeOldest(*state);
+        }
+        if (routeDisconnectBlocked_) {
+            if (session::kept()) {
+                armMute();
+                return;
+            }
+            // The application is back: the output returns as it does after an
+            // interruption, once no other app plays.
+            routeDisconnectBlocked_ = false;
+            interrupted_ = true;
+            nextHintPoll_ = now;
         }
         // An interruption ends a wait (applyInterruptionEvents), so a wait
         // that expires never reports an interruption as a failure.
@@ -1367,6 +1441,11 @@ private:
     void armMute()
     {
         if (!muted_ || !running_) {
+            cancelMuteTimer();
+            return;
+        }
+        if (routeDisconnectBlocked_ &&
+            state_->pending.load(std::memory_order_acquire) == 0) {
             cancelMuteTimer();
             return;
         }
@@ -1601,16 +1680,23 @@ private:
             state_->epoch, replaced, notifications_);
         adoptOutput(std::move(output), replaced);
         if (started != EngineStart::running) {
+            if (activity_ != nullptr)
+                activity_->outputUnavailable();
             return started == EngineStart::noRoute ? OutputStart::noRoute
                                                    : OutputStart::failed;
         }
         @try {
             NSError* error = nil;
             measureOutputLatency();
-            if (startPlayer(player_, &error))
+            if (startPlayer(player_, &error)) {
+                if (activity_ != nullptr)
+                    activity_->outputAvailable();
                 return OutputStart::running;
+            }
         } @catch (NSException*) {
         }
+        if (activity_ != nullptr)
+            activity_->outputUnavailable();
         return OutputStart::failed;
     }
 
@@ -1717,6 +1803,8 @@ private:
     void fault(const char* reason) noexcept
     {
         faulted_ = true;
+        if (activity_ != nullptr)
+            activity_->outputUnavailable();
         const auto now = std::chrono::steady_clock::now();
         if (faultLogged_ != std::chrono::steady_clock::time_point {} &&
             now - faultLogged_ < std::chrono::seconds(10))
@@ -1756,6 +1844,7 @@ private:
     }
 
     std::shared_ptr<const Waker> wake_;
+    std::shared_ptr<PlaybackActivity> activity_;
     std::shared_ptr<NotificationFlags> notifications_;
     std::shared_ptr<PlaybackState> state_;
     AVAudioEngine* __strong engine_;
@@ -1789,6 +1878,7 @@ private:
     EngineHealth health_;
     // The sink has asked for the session and not given it back.
     bool sessionHeld_ {};
+    bool routeDisconnectBlocked_ {};
     bool configured_ {};
     bool prepared_ {};
     bool running_ {};
@@ -1811,10 +1901,12 @@ private:
 } // namespace
 
 std::unique_ptr<PlaybackSink> makeApplePlaybackSink(
-    std::shared_ptr<const Waker> waker)
+    std::shared_ptr<const Waker> waker,
+    std::shared_ptr<PlaybackActivity> activity)
 {
     @try {
-        return std::make_unique<ApplePlaybackSink>(std::move(waker));
+        return std::make_unique<ApplePlaybackSink>(
+            std::move(waker), std::move(activity));
     } @catch (NSException* exception) {
         const char* reason = exception.reason.UTF8String;
         throw std::runtime_error(

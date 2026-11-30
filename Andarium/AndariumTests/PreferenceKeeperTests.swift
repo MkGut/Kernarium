@@ -51,6 +51,38 @@ struct PreferenceKeeperTests {
         #expect(model.displayOptionsToKeep == nil)
     }
 
+    @Test func backgroundPlaybackDefaultsOffAndAChoiceIsKeptForTheApp() async throws {
+        try await withDefaults { defaults in
+            let model = model()
+            let keeper = PreferenceKeeper(model: model, defaults: defaults)
+            #expect(!BackgroundAudioPreference(defaults: defaults).isEnabled)
+
+            keeper.start()
+            model.backgroundAudioEnabled = true
+            try await written(by: keeper)
+            #expect(BackgroundAudioPreference(defaults: defaults).isEnabled)
+
+            model.backgroundAudioEnabled = false
+            try await written(by: keeper)
+            #expect(!BackgroundAudioPreference(defaults: defaults).isEnabled)
+        }
+    }
+
+    @Test func aLaunchDecisionDoesNotOverwriteTheStoredBackgroundPlaybackChoice() async throws {
+        try await withDefaults { defaults in
+            let preference = BackgroundAudioPreference(defaults: defaults)
+            preference.keep(true)
+            let model = model()
+            model.backgroundAudioEnabled = false
+            model.backgroundAudioDecidedByLaunch = true
+            let keeper = PreferenceKeeper(model: model, defaults: defaults)
+            keeper.start()
+            model.backgroundAudioEnabled = true
+            try await written(by: keeper)
+            #expect(preference.isEnabled)
+        }
+    }
+
     @Test func theStatisticsToggleIsWrittenWhenItChanges() async throws {
         try await withDefaults { defaults in
             let model = model()

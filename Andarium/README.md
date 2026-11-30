@@ -43,8 +43,11 @@ project names no team.
 
 `Andarium` is the device application (iPhone and iPad, and an Apple silicon
 Mac in Designed for iPad mode). It embeds the Android runtime frameworks and
-carries the system image. It has no background mode: the guest runs while
-Andarium is in the foreground and is paused when it leaves. It runs one scene
+carries the system image. The guest runs while
+Andarium is in the foreground and is paused when it leaves, unless Background
+playback (off by default) is on and the guest's audio is playing: then it runs
+on with its screen off and its GPU held, for as long as it is heard
+(`PauseController`). It runs one scene
 and one guest per process, and needs the increased memory limit and extended
 virtual addressing entitlements (`Config/Andarium.entitlements`). The model
 and the runtime belong to the process (`AndariumProcess`), so a scene that

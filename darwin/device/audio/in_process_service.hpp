@@ -3,6 +3,7 @@
 
 #include "in_process_vhost_user_service.hpp"
 #include "microphone_switch.hpp"
+#include "playback_activity.hpp"
 
 #include <cstdint>
 #include <memory>
@@ -22,6 +23,9 @@ struct ServiceOptions final {
     /* The user's Microphone setting. Without one the guest records silence
      * and the product never touches the microphone. */
     std::shared_ptr<MicrophoneSwitch> microphone;
+    std::shared_ptr<PlaybackActivity> playbackActivity;
+    AudioQuietCallback audioQuietCallback {};
+    void* audioQuietContext {};
 };
 
 [[nodiscard]] std::unique_ptr<uml::gpu::InProcessVhostUserService>
