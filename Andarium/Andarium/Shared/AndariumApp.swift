@@ -89,6 +89,19 @@ final class AndariumSceneDelegate: UIResponder, UIWindowSceneDelegate {
 
     func connect(_ scene: UIWindowScene) {
         guard window == nil else { return }
+        let window = UIWindow(windowScene: scene)
+        self.window = window
+        if let system = AppEntry.pendingSystemImport() {
+            window.rootViewController = UIHostingController(rootView: SystemImportView(system: system) { [weak self] in
+                self?.showApplication(in: window, of: scene)
+            })
+        } else {
+            showApplication(in: window, of: scene)
+        }
+        window.makeKeyAndVisible()
+    }
+
+    private func showApplication(in window: UIWindow, of scene: UIWindowScene) {
         let process = AndariumProcess.shared
         let entry = process.entry
         let model = process.model
@@ -96,11 +109,8 @@ final class AndariumSceneDelegate: UIResponder, UIWindowSceneDelegate {
         model.screenDidChange(
             nativeScale: Double(scene.screen.nativeScale),
             maximumFramesPerSecond: scene.screen.maximumFramesPerSecond)
-        let window = UIWindow(windowScene: scene)
         window.rootViewController = AndariumHostingController(
             rootView: RootView(entry: entry).environment(model), model: model)
-        self.window = window
-        window.makeKeyAndVisible()
     }
 }
 

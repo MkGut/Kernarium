@@ -70,6 +70,9 @@ struct AppEntry {
     /// the card's Turn On, so a capture shows a change under way or failed.
     var talkBackAct: String?
 
+    /// The preview runs no system.
+    static func pendingSystemImport() -> SystemImport? { nil }
+
     static func fromArguments() -> AppEntry {
         let defaults = UserDefaults.standard
         return AppEntry(

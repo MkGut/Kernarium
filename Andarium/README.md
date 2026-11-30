@@ -174,6 +174,9 @@ that carries Magisk root files (a `root/` directory and the manifest's `root`
 record) has them verified by this checkout's `verify-magisk-boot.py`, first at
 the source and again on the staged copy, and staged with the rest; a `root/`
 with no record is refused.
+An application packaged without `andarium-system/guest/system.img`, for a
+sideloading tool that cannot hold a full archive in memory, asks at its first
+launch for a full archive and takes the disk from it (`SystemImport`).
 A developer build can stage an unsigned proof image instead
 (`stage-system-image.py --release DIR --unsigned-proof`), whose manifest stays
 a proof's, completed from the tracked image line and the accepted Android

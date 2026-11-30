@@ -37,6 +37,12 @@ struct AppEntry {
         )
     }
 
+    /// The system this application was packaged without and has not been given.
+    static func pendingSystemImport() -> SystemImport? {
+        guard let system = SystemFolder.systemImport(), !system.isComplete else { return nil }
+        return system
+    }
+
     /// The adb key of the guest this launch runs.
     var adbKeyStore: AdbKeyStore {
         return AdbKeyStore(instance: overrides.instance)
@@ -69,7 +75,7 @@ struct AppEntry {
         let launch = overrides
         let bundle = Bundle.main
         let version = Self.appVersion(bundle)
-        let systemFolder = bundle.resourceURL?.appendingPathComponent(SystemFolder.name)
+        let systemFolder = SystemFolder.systemImport()?.folder ?? SystemFolder.carried
         let host = Self.hostDevice()
         // A UI test of the hardware keyboard and mouse opens the session with
         // no guest behind it.
@@ -566,6 +572,17 @@ enum SystemFolder {
     static let commandLine = "boot/kernel-command-line.txt"
     static let layout = "guest/partition-layout.json"
     static let systemDisk = "guest/system.img"
+
+    static var carried: URL? { Bundle.main.resourceURL?.appendingPathComponent(name) }
+
+    /// For an application packaged without its system disk.
+    static func systemImport() -> SystemImport? {
+        carried.flatMap {
+            SystemImport(
+                carried: $0,
+                root: AppEntry.supportDirectory().appendingPathComponent("ImportedSystem", isDirectory: true))
+        }
+    }
 
     enum Problem: LocalizedError, Equatable {
         case missing(String)
