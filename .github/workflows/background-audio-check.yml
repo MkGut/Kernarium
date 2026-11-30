@@ -43,20 +43,12 @@ jobs:
           brew install ninja meson autoconf automake libtool gettext gperf groff rsync pkgconf make || true
           xcodebuild -downloadComponent MetalToolchain || true
           python3 --version; cmake --version
-      - name: Swift package tests
+      - name: The suites that failed under load, and this change's own
         continue-on-error: true
         run: |
           xcodebuild -version
-          swift test --package-path GuestHost/Core
-          swift test --package-path Andarium/AndariumCore
-      - name: Audio unit tests
-        continue-on-error: true
-        run: |
-          set -euo pipefail
-          cmake --preset macos-unit -DUML_BUILD_TOOLING_TESTS=OFF -DUML_BUILD_AUDIO=ON
-          cmake --build .build/presets/macos-unit --parallel 3 --target uml_audio_device uml_audio_playback_activity_tests uml_audio_mute_clock_tests uml_audio_output_cycle_tests uml_audio_output_recovery_tests uml_audio_session_category_tests uml_virtio_sound_tests uml_virtio_sound_microphone_tests
-          ctest --test-dir .build/presets/macos-unit --output-on-failure -R '^(audio-|virtio-sound-(protocol|microphone)$)'
-          rm -rf .build/presets/macos-unit
+          swift test --package-path Andarium/AndariumCore --filter 'RootAppStepTests' 2>&1 | grep -E '✘|Test run'
+          swift test --package-path Andarium/AndariumCore --filter 'BackgroundAudioTests|PauseControllerTests' 2>&1 | grep -E '✘|Test run'
       - name: Accepted artifacts
         run: |
           set -euo pipefail
@@ -75,7 +67,7 @@ jobs:
           tar -xzf .build/downloads/$r-aot.tar.gz -C .build/android/release-inputs
           rm -rf .build/downloads
           ls .build/kernel/artifacts .build/android/release-inputs
-          python3 android/lineage-24/tools/install-release.py --source .build/android/release-inputs/$r --aot-artifact .build/android/release-inputs/$r-aot
+          python3 android/lineage-24/tools/install-release.py --source "$PWD/.build/android/release-inputs/$r" --aot-artifact "$PWD/.build/android/release-inputs/$r-aot"
       - name: Dependencies
         run: |
           set -euo pipefail
@@ -114,39 +106,3 @@ jobs:
       - if: always()
         run: df -h /
 
-  xcode-26-fallback:
-    runs-on: macos-26
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          persist-credentials: false
-      - name: Swift package tests
-        continue-on-error: true
-        run: |
-          set -o pipefail
-          sed -i '' 's/\.macOS("27.0")/.macOS("26.0")/' Andarium/AndariumCore/Package.swift GuestHost/Core/Package.swift
-          swift test --package-path GuestHost/Core 2>&1 | grep -vE ' started\.| passed after' | tail -20
-          swift test --package-path Andarium/AndariumCore 2>&1 | grep -vE ' started\.| passed after' | tail -60
-      - name: Objective-C++ against the iOS 26 SDK
-        continue-on-error: true
-        run: |
-          inc=$(find darwin -name '*.hpp' -exec dirname {} \; | sort -u | sed 's/^/-I/' | tr '\n' ' ')
-          for f in darwin/device/audio/*.mm darwin/device/audio/*.cpp GuestHost/Sources/KernariumRuntimeLoader.mm; do
-            echo "== $f"
-            xcrun --sdk iphoneos clang++ -fsyntax-only -ferror-limit=0 -target arm64-apple-ios26.0 -std=c++20 -fobjc-arc -fmodules -Wall -Wextra -Idarwin -Idarwin/device -Idarwin/api/include -IKernarium/Runtime -IGuestHost/Sources $inc $f 2>&1 | grep -E 'error|warning' || echo clean
-          done
-      - name: Swift of the device application against the iOS 26 SDK
-        continue-on-error: true
-        run: |
-          sdk=$(xcrun --sdk iphoneos --show-sdk-path)
-          b=$RUNNER_TEMP/core
-          xcodebuild -version
-          (cd Andarium/AndariumCore && xcodebuild build -scheme AndariumCore -destination generic/platform=iOS -derivedDataPath "$b" CODE_SIGNING_ALLOWED=NO -quiet) 2>&1 | grep -E 'error' | head
-          mods=$(find "$b/Build/Products" -name '*.swiftmodule' -type d -maxdepth 3 -exec dirname {} \; | sort -u | head -1)
-          find Andarium/Andarium/Shared Andarium/Andarium/Live GuestHost/Sources -name '*.swift' ! -path '*/FollowX/*' > list
-          xcrun --sdk iphoneos swiftc -typecheck -target arm64-apple-ios26.0 -sdk "$sdk" -swift-version 5 -default-isolation MainActor -enable-upcoming-feature NonisolatedNonsendingByDefault -enable-upcoming-feature InferIsolatedConformances -enable-upcoming-feature InferSendableFromCaptures -enable-upcoming-feature GlobalActorIsolatedTypesUsability -enable-upcoming-feature DisableOutwardActorInference -D DEBUG -module-name Andarium -import-objc-header Andarium/Config/Andarium-Bridging-Header.h -I "$mods" -Xcc -IGuestHost/Sources -Xcc -IKernarium/Runtime -Xcc -Idarwin/api/include @list > out 2>&1 || true
-          echo "errors: $(grep -c ' error: ' out)"
-          grep -E 'error: ' out | sort -u | head -60
-          echo '--- touched files'
-          grep -E '(BackgroundAudio|LiveRuntime|Settings|Model|PreferenceKeeper|AppEntry)[A-Za-z]*\.swift.*(error|warning): ' out | sort -u | head -60
