@@ -89,12 +89,12 @@ final class BackgroundAudioControls {
         // The same two ways of the system as the runtime's output listens to.
         if #available(iOS 27.0, *) {
             observe(AVAudioSession.didBecomeInactiveNotification) { [controller] notification in
-                let context = notification.userInfo?[AVAudioSessionDeactivationContextKey]
+                let context = notification.userInfo?[AVAudioSession.deactivationContextKey]
                     as? AVAudioSession.DeactivationContext
                 if context?.interruptionContext != nil { controller.audioInterruptionBegan() }
             }
             observe(AVAudioSession.resumptionRecommendationNotification) { [controller] notification in
-                let context = notification.userInfo?[AVAudioSessionResumptionContextKey]
+                let context = notification.userInfo?[AVAudioSession.resumptionContextKey]
                     as? AVAudioSession.ResumptionContext
                 controller.audioInterruptionEnded(shouldResume: context?.recommendation == .shouldResume)
             }
