@@ -14,6 +14,11 @@ public struct SystemImport: Sendable {
         case noSpace(neededBytes: UInt64)
     }
 
+    private static let rootName = "ImportedSystem"
+    /// Where the first build that imported a system kept it. Its path has a
+    /// space, which a disk's path cannot (`DiskPath`).
+    private static let formerRoot = "Application Support/ImportedSystem"
+
     public static let archiveEntry = "Payload/Andarium.app/andarium-system/guest/system.img"
     static let manifestName = "release-manifest.json"
     static let layoutName = "guest/partition-layout.json"
@@ -26,6 +31,7 @@ public struct SystemImport: Sendable {
     private let carried: URL
     /// The folder of imported releases, which holds nothing else.
     private let root: URL
+    private let former: URL
     private let diskSHA256: String
     private let diskBytes: UInt64
     /// The release with its disk, named by the manifest: a changed release is
@@ -33,7 +39,9 @@ public struct SystemImport: Sendable {
     public let folder: URL
 
     /// Nil for an application that carries its disk, or no release at all.
-    public init?(carried: URL, root: URL) {
+    /// The system is kept in `library`, beside the guest and for its reason:
+    /// the disk's path goes to Linux in a kernel argument.
+    public init?(carried: URL, library: URL) {
         let manager = FileManager.default
         guard !manager.fileExists(atPath: carried.appendingPathComponent(Self.diskName).path),
               let manifest = try? Data(contentsOf: carried.appendingPathComponent(Self.manifestName)),
@@ -44,7 +52,8 @@ public struct SystemImport: Sendable {
               let bytes = (disk["size_bytes"] as? NSNumber)?.uint64Value, bytes > 0
         else { return nil }
         self.carried = carried
-        self.root = root
+        root = library.appendingPathComponent(Self.rootName, isDirectory: true)
+        former = library.appendingPathComponent(Self.formerRoot, isDirectory: true)
         diskSHA256 = identity.systemDiskSHA256
         diskBytes = bytes
         folder = root.appendingPathComponent(Self.hex(SHA256.hash(data: manifest)), isDirectory: true)
@@ -52,6 +61,16 @@ public struct SystemImport: Sendable {
 
     /// The folder appears only once its disk is whole and checked.
     public var isComplete: Bool { FileManager.default.fileExists(atPath: folder.path) }
+
+    /// Moves a system the first build imported to where Android can start from
+    /// it. A rename, so it costs nothing and needs no space.
+    public func adoptFormer() throws {
+        let manager = FileManager.default
+        guard manager.fileExists(atPath: former.path) else { return }
+        guard !isComplete else { return try manager.removeItem(at: former) }
+        if manager.fileExists(atPath: root.path) { try manager.removeItem(at: root) }
+        try manager.moveItem(at: former, to: root)
+    }
 
     /// Blocking; `progress` is the share of the disk written.
     public func run(
@@ -61,6 +80,7 @@ public struct SystemImport: Sendable {
             throw Problem.notFullArchive
         }
         guard entry.size == diskBytes else { throw Problem.otherSystem }
+        guard DiskPath.isUsable(folder.path) else { throw StorageError.unusableDiskPath(folder.path) }
         let needed = diskBytes + Self.headroomBytes
         guard availableBytes >= needed else { throw Problem.noSpace(neededBytes: needed) }
 
