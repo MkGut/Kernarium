@@ -415,14 +415,18 @@ struct AppEntry {
     /// Support`; the library directory's name is safe on a device and on a Mac.
     /// A harness launch's isolated `instance` lives beside it.
     static func guestDirectory(instance: String? = nil) -> URL {
-        let library = (try? FileManager.default.url(
-            for: .libraryDirectory, in: .userDomainMask, appropriateFor: nil, create: true
-        )) ?? FileManager.default.temporaryDirectory
+        let library = libraryDirectory()
         if let instance {
             return library.appendingPathComponent("TestGuests", isDirectory: true)
                 .appendingPathComponent(instance, isDirectory: true)
         }
         return library.appendingPathComponent("Guest", isDirectory: true)
+    }
+
+    static func libraryDirectory() -> URL {
+        (try? FileManager.default.url(
+            for: .libraryDirectory, in: .userDomainMask, appropriateFor: nil, create: true
+        )) ?? FileManager.default.temporaryDirectory
     }
 
     /// `Library/Application Support/`, for the application's own small files.
@@ -577,11 +581,14 @@ enum SystemFolder {
 
     /// For an application packaged without its system disk.
     static func systemImport() -> SystemImport? {
-        carried.flatMap {
-            SystemImport(
-                carried: $0,
-                root: AppEntry.supportDirectory().appendingPathComponent("ImportedSystem", isDirectory: true))
+        guard let system = carried.flatMap({ SystemImport(carried: $0, library: AppEntry.libraryDirectory()) })
+        else { return nil }
+        do {
+            try system.adoptFormer()
+        } catch {
+            print("Andarium: the imported system could not be moved: \(error.localizedDescription)")
         }
+        return system
     }
 
     enum Problem: LocalizedError, Equatable {

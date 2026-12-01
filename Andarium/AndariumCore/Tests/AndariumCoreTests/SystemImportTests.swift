@@ -9,7 +9,8 @@ import Testing
 @Suite struct SystemImportTests {
     private let scratch: URL
     private var carried: URL { scratch.appendingPathComponent("carried") }
-    private var root: URL { scratch.appendingPathComponent("imported") }
+    private var library: URL { scratch.appendingPathComponent("Library") }
+    private var root: URL { library.appendingPathComponent("ImportedSystem") }
     private let disk = incompressible(3 << 20)
 
     init() throws {
@@ -46,7 +47,7 @@ import Testing
         return ZipDataSource(ZipFixture([.init("Payload/Andarium.app/Info.plist", Data("x".utf8)), item]).build())
     }
 
-    private func system() throws -> SystemImport { try #require(SystemImport(carried: carried, root: root)) }
+    private func system() throws -> SystemImport { try #require(SystemImport(carried: carried, library: library)) }
 
     private func cleanUp() { try? FileManager.default.removeItem(at: scratch) }
 
@@ -64,19 +65,19 @@ import Testing
                 == Data(contentsOf: carried.appendingPathComponent(name)))
         }
         #expect(try FileManager.default.contentsOfDirectory(atPath: root.path) == [system.folder.lastPathComponent])
-        #expect(try #require(SystemImport(carried: carried, root: root)).isComplete)
+        #expect(try #require(SystemImport(carried: carried, library: library)).isComplete)
     }
 
     @Test func anApplicationWithItsDiskImportsNothing() throws {
         defer { cleanUp() }
         try write("guest/system.img", disk)
-        #expect(SystemImport(carried: carried, root: root) == nil)
+        #expect(SystemImport(carried: carried, library: library) == nil)
     }
 
     @Test func aReleaseThatCannotBeReadIsNotImportedFor() throws {
         defer { cleanUp() }
         try write("release-manifest.json", Data("{}".utf8))
-        #expect(SystemImport(carried: carried, root: root) == nil)
+        #expect(SystemImport(carried: carried, library: library) == nil)
     }
 
     @Test func anotherReleaseIsImportedAgain() throws {
@@ -129,5 +130,55 @@ import Testing
             try system.run(from: archive(disk), availableBytes: needed - 1) { _ in }
         }
         #expect(!FileManager.default.fileExists(atPath: root.path))
+    }
+
+    private func storage(from system: SystemImport) throws -> TwoDiskStorage {
+        let read = { try Data(contentsOf: system.folder.appendingPathComponent($0)) }
+        return TwoDiskStorage(
+            locations: GuestLocations(directory: library.appendingPathComponent("Guest")),
+            release: try ReleaseIdentity(
+                manifest: read("release-manifest.json"), layout: read("guest/partition-layout.json")),
+            releaseDirectory: system.folder)
+    }
+
+    @Test func aGuestStartsFromTheImportedSystem() async throws {
+        defer { cleanUp() }
+        let system = try system()
+        try system.run(from: archive(disk), availableBytes: .max) { _ in }
+        let storage = try storage(from: system)
+        let host = HostDevice(
+            name: "iPhone", processorCount: 6, memory: MemoryPolicy(maximumsMiB: [4096, 4096, 4096, 4096, 4096, 4096]),
+            freeStorageBytes: 40_000_000_000)
+        try await storage.prepareStart(try await storage.create(Guest.fresh(on: host)))
+    }
+
+    @Test func aSystemKeptWhereAndroidCannotStartIsMoved() throws {
+        defer { cleanUp() }
+        let system = try system()
+        try system.run(from: archive(disk), availableBytes: .max) { _ in }
+        let former = library.appendingPathComponent("Application Support/ImportedSystem")
+        try FileManager.default.createDirectory(
+            at: former.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.moveItem(at: root, to: former)
+        #expect(!system.isComplete)
+        try system.adoptFormer()
+        #expect(system.isComplete && !FileManager.default.fileExists(atPath: former.path))
+        #expect(try Data(contentsOf: system.folder.appendingPathComponent("guest/system.img")) == disk)
+        let excluded = try URL(fileURLWithPath: root.path).resourceValues(forKeys: [.isExcludedFromBackupKey])
+        #expect(excluded.isExcludedFromBackup == true)
+
+        try FileManager.default.createDirectory(at: former, withIntermediateDirectories: true)
+        try system.adoptFormer()
+        #expect(system.isComplete && !FileManager.default.fileExists(atPath: former.path))
+    }
+
+    @Test func refusesToImportWhereAndroidCannotStart() throws {
+        defer { cleanUp() }
+        let spaced = scratch.appendingPathComponent("My Library")
+        let system = try #require(SystemImport(carried: carried, library: spaced))
+        #expect(throws: StorageError.unusableDiskPath(system.folder.path)) {
+            try system.run(from: archive(disk), availableBytes: .max) { _ in }
+        }
+        #expect(!FileManager.default.fileExists(atPath: spaced.path))
     }
 }
