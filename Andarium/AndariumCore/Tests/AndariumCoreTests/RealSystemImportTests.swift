@@ -10,9 +10,8 @@ import Testing
 
     @Test(.enabled(if: environment["FULL"] != nil)) func importsTheReleasedDisk() throws {
         let carried = URL(fileURLWithPath: try #require(Self.environment["CARRIED"]))
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let system = try #require(SystemImport(carried: carried, root: root))
+        let library = URL(fileURLWithPath: try #require(Self.environment["LIBRARY"]))
+        let system = try #require(SystemImport(carried: carried, library: library))
         #expect(throws: SystemImport.Problem.notFullArchive) {
             try system.run(
                 from: ZipFileSource(contentsOf: URL(fileURLWithPath: try #require(Self.environment["SLIM"]))),

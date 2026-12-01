@@ -121,9 +121,23 @@ jobs:
           export CARRIED="$RUNNER_TEMP/slim/Payload/Andarium.app/andarium-system"
           export REFERENCE="$RUNNER_TEMP/full/Payload/Andarium.app/andarium-system"
           export SLIM="$RUNNER_TEMP/slim/Andarium-slim.ipa"
+          container="$RUNNER_TEMP/var/mobile/Containers/Data/Application/1C960E90-E354-4C7F-9108-F6DA156A9FB1"
+          export LIBRARY="$container/Library"
+          mkdir -p "$LIBRARY/Guest"
+          b=darwin/device/block
+          clang++ -std=c++23 -O1 -I$b Andarium/boot_check.cpp $b/android_*.cpp -o "$RUNNER_TEMP/boot_check"
           for a in "$RUNNER_TEMP/upstream.ipa" "$RUNNER_TEMP/full/full.ipa"; do
+            rm -rf "$LIBRARY/ImportedSystem"
             FULL="$a" /usr/bin/time -l swift test --package-path Andarium/AndariumCore --filter RealSystemImport 2>&1 | grep -E "Real|MARK|✔|✘|passed|failed|maximum resident|real" | tail -12
           done
+          release=$(echo "$LIBRARY"/ImportedSystem/*)
+          echo "boot check at $release"
+          "$RUNNER_TEMP/boot_check" "$release" "$LIBRARY/Guest/data.img"
+          mkdir -p "$LIBRARY/Application Support"
+          mv "$LIBRARY/ImportedSystem" "$LIBRARY/Application Support/"
+          if "$RUNNER_TEMP/boot_check" "$LIBRARY/Application Support/ImportedSystem/$(basename "$release")" "$LIBRARY/Guest/data.img"; then
+            echo "the spaced path was not refused"; exit 1
+          fi
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: Andarium-slim
